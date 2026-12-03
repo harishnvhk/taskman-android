@@ -1,17 +1,56 @@
 import 'dart:async';
 import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 const ch = MethodChannel('taskman/stats');
+const _background = Color(0xFF0A1020);
+const _surface = Color(0xFF121B2D);
+const _muted = Color(0xFF9BAAC1);
+const _cyan = Color(0xFF52D6D0);
 
-void main() => runApp(MaterialApp(
-    title: 'Task Manager',
-    theme: ThemeData(colorSchemeSeed: Colors.teal, brightness: Brightness.dark, useMaterial3: true),
-    home: const Home()));
+void main() => runApp(const TaskmanApp());
+
+class TaskmanApp extends StatelessWidget {
+  const TaskmanApp({super.key});
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+        title: 'Taskman',
+        debugShowCheckedModeBanner: false,
+        theme: ThemeData(
+          useMaterial3: true,
+          brightness: Brightness.dark,
+          scaffoldBackgroundColor: _background,
+          colorScheme: ColorScheme.fromSeed(
+            seedColor: _cyan,
+            brightness: Brightness.dark,
+            surface: _surface,
+          ),
+          cardTheme: const CardThemeData(
+            color: _surface,
+            elevation: 0,
+            margin: EdgeInsets.zero,
+          ),
+          navigationBarTheme: NavigationBarThemeData(
+            backgroundColor: _surface,
+            indicatorColor: _cyan.withValues(alpha: 0.18),
+            labelTextStyle: WidgetStateProperty.resolveWith(
+              (states) => TextStyle(
+                color: states.contains(WidgetState.selected) ? _cyan : _muted,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ),
+        home: const Home(),
+      );
+}
 
 class Home extends StatefulWidget {
   const Home({super.key});
+
   @override
   State<Home> createState() => _HomeState();
 }
@@ -19,181 +58,707 @@ class Home extends StatefulWidget {
 class _HomeState extends State<Home> {
   int tab = 0;
   bool pc = false;
+
   @override
-  Widget build(BuildContext c) => Scaffold(
-      appBar: AppBar(title: const Text('Task Manager')),
-      body: Column(children: [
-        Padding(
-            padding: const EdgeInsets.all(8),
-            child: SegmentedButton<bool>(
-                segments: const [
-                  ButtonSegment(value: false, label: Text('This phone'), icon: Icon(Icons.smartphone)),
-                  ButtonSegment(value: true, label: Text('My PC'), icon: Icon(Icons.computer)),
-                ],
-                selected: {pc},
-                onSelectionChanged: (s) => setState(() => pc = s.first))),
-        Expanded(
-            child: pc
-                ? const Center(child: Text('PC connection coming in the next step'))
-                : IndexedStack(index: tab, children: const [Dashboard(), Apps()])),
-      ]),
-      bottomNavigationBar: NavigationBar(
+  Widget build(BuildContext context) => Scaffold(
+        body: SafeArea(
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 18, 20, 14),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 42,
+                      height: 42,
+                      decoration: BoxDecoration(
+                        color: _cyan.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: const Icon(Icons.monitor_heart, color: _cyan),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Taskman',
+                            style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: -0.5,
+                                ),
+                          ),
+                          const Text('DEVICE HEALTH', style: TextStyle(color: _muted, fontSize: 10, letterSpacing: 1.4)),
+                        ],
+                      ),
+                    ),
+                    if (!pc)
+                      const Row(
+                        children: [
+                          Icon(Icons.circle, color: _cyan, size: 8),
+                          SizedBox(width: 6),
+                          Text('LIVE', style: TextStyle(color: _cyan, fontSize: 11, fontWeight: FontWeight.bold)),
+                        ],
+                      ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: SegmentedButton<bool>(
+                  showSelectedIcon: false,
+                  segments: const [
+                    ButtonSegment(value: false, label: Text('This phone'), icon: Icon(Icons.smartphone)),
+                    ButtonSegment(value: true, label: Text('My PC'), icon: Icon(Icons.computer)),
+                  ],
+                  selected: {pc},
+                  onSelectionChanged: (selection) => setState(() => pc = selection.first),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Expanded(
+                child: pc
+                    ? const Center(
+                        child: Text('PC connection coming in the next step', style: TextStyle(color: _muted)),
+                      )
+                    : IndexedStack(index: tab, children: const [Dashboard(), Apps()]),
+              ),
+            ],
+          ),
+        ),
+        bottomNavigationBar: NavigationBar(
           selectedIndex: tab,
-          onDestinationSelected: (i) => setState(() => tab = i),
+          onDestinationSelected: (index) => setState(() => tab = index),
           destinations: const [
-            NavigationDestination(icon: Icon(Icons.speed), label: 'Performance'),
+            NavigationDestination(icon: Icon(Icons.speed), label: 'Overview'),
             NavigationDestination(icon: Icon(Icons.apps), label: 'Apps'),
-          ]));
+          ],
+        ),
+      );
 }
 
 class Dashboard extends StatefulWidget {
   const Dashboard({super.key});
+
   @override
   State<Dashboard> createState() => _DashState();
 }
 
 class _DashState extends State<Dashboard> {
-  Map<String, dynamic>? s;
-  Timer? t;
-  int? rx, tx;
-  double down = 0, up = 0;
-  final cpu = <double>[], ram = <double>[], dn = <double>[];
+  Map<String, dynamic>? stats;
+  String? error;
+  Timer? timer;
+  int? previousRx;
+  int? previousTx;
+  Duration? previousSample;
+  bool polling = false;
+  double downloadMbps = 0;
+  double uploadMbps = 0;
+
+  final cpuHistory = <double>[];
+  final ramHistory = <double>[];
+  final diskHistory = <double>[];
+  final batteryHistory = <double>[];
+  final downloadHistory = <double>[];
+  final uploadHistory = <double>[];
+  final clock = Stopwatch();
 
   @override
   void initState() {
     super.initState();
+    clock.start();
     poll();
-    t = Timer.periodic(const Duration(seconds: 1), (_) => poll());
+    timer = Timer.periodic(const Duration(seconds: 1), (_) => poll());
   }
 
   @override
   void dispose() {
-    t?.cancel();
+    timer?.cancel();
     super.dispose();
   }
 
-  void add(List<double> l, double v) {
-    l.add(v);
-    if (l.length > 60) l.removeAt(0);
+  void _append(List<double> values, double value) {
+    values.add(value);
+    if (values.length > 60) values.removeAt(0);
+  }
+
+  double _percent(num used, num total) {
+    if (!total.isFinite || total <= 0 || !used.isFinite) return 0;
+    return (used / total * 100).clamp(0, 100).toDouble();
   }
 
   Future<void> poll() async {
+    if (polling) return;
+    polling = true;
     try {
-      final m = await ch.invokeMapMethod<String, dynamic>('stats');
-      if (m == null || !mounted) return;
-      final r = m['rx'] as int, x = m['tx'] as int;
-      if (rx != null && r >= 0) {
-        down = (r - rx!) * 8 / 1e6;
-        up = (x - tx!) * 8 / 1e6;
+      final current = await ch.invokeMapMethod<String, dynamic>('stats');
+      if (!mounted || current == null) return;
+
+      final rx = (current['rx'] as num?)?.toInt() ?? -1;
+      final tx = (current['tx'] as num?)?.toInt() ?? -1;
+      final sampleTime = clock.elapsed;
+      if (rx >= 0 && tx >= 0 && previousRx != null && previousTx != null && previousSample != null) {
+        final seconds = (sampleTime - previousSample!).inMicroseconds / Duration.microsecondsPerSecond;
+        if (seconds > 0 && rx >= previousRx! && tx >= previousTx!) {
+          downloadMbps = (rx - previousRx!) * 8 / seconds / 1000000;
+          uploadMbps = (tx - previousTx!) * 8 / seconds / 1000000;
+        } else {
+          downloadMbps = 0;
+          uploadMbps = 0;
+        }
+      } else {
+        downloadMbps = 0;
+        uploadMbps = 0;
       }
-      rx = r;
-      tx = x;
-      add(cpu, math.max(0, m['cpu'] as int).toDouble());
-      add(ram, 100 * (1 - m['ramFree'] as num)/ (m['ramTotal'] as num));
-      add(dn, down);
-      setState(() => s = m);
-    } catch (_) {}
-  }
+      previousRx = rx >= 0 ? rx : null;
+      previousTx = tx >= 0 ? tx : null;
+      previousSample = rx >= 0 && tx >= 0 ? sampleTime : null;
 
-  String gb(num b) => (b / 1073741824).toStringAsFixed(1);
+      final cpu = (current['cpuFrequency'] as num?)?.toDouble() ?? -1;
+      final ramTotal = (current['ramTotal'] as num?)?.toDouble() ?? 0;
+      final ramFree = (current['ramFree'] as num?)?.toDouble() ?? 0;
+      final diskTotal = (current['diskTotal'] as num?)?.toDouble() ?? 0;
+      final diskFree = (current['diskFree'] as num?)?.toDouble() ?? 0;
+      final battery = (current['battery'] as num?)?.toDouble() ?? -1;
+      if (cpu >= 0) _append(cpuHistory, cpu.clamp(0, 100).toDouble());
+      if (ramTotal > 0) _append(ramHistory, _percent(ramTotal - ramFree, ramTotal));
+      if (diskTotal > 0) _append(diskHistory, _percent(diskTotal - diskFree, diskTotal));
+      if (battery >= 0) _append(batteryHistory, battery.clamp(0, 100).toDouble());
+      if (rx >= 0 && tx >= 0) {
+        _append(downloadHistory, downloadMbps);
+        _append(uploadHistory, uploadMbps);
+      }
 
-  @override
-  Widget build(BuildContext c) {
-    final m = s;
-    if (m == null) return const Center(child: CircularProgressIndicator());
-    final double ramUsed = 100 * (1 - (m['ramFree'] as num) / (m['ramTotal'] as num));
-    final double diskUsed = 100 * (1 - (m['diskFree'] as num) / (m['diskTotal'] as num));
-    final cp = m['cpu'] as int;
-    return ListView(padding: const EdgeInsets.all(12), children: [
-      Tile('CPU', cp < 0 ? 'N/A' : '$cp%', 'Estimated from core clock speeds',
-          cp < 0 ? 0 : cp.toDouble(), cpu, Colors.tealAccent),
-      Tile('Memory', '${ramUsed.toStringAsFixed(0)}% used',
-          '${gb(m['ramFree'])} GB free of ${gb(m['ramTotal'])} GB', ramUsed, ram, Colors.purpleAccent),
-      Tile('Storage', '${diskUsed.toStringAsFixed(0)}% used',
-          '${gb(m['diskFree'])} GB free of ${gb(m['diskTotal'])} GB', diskUsed, null, Colors.orangeAccent),
-      Tile('Battery', '${m['battery']}%',
-          '${m['batteryTemp']} °C · ${m['charging'] ? 'Charging' : 'On battery'}',
-          (m['battery'] as int).toDouble(), null, Colors.greenAccent),
-      Tile('Network', '↓ ${down.toStringAsFixed(1)} Mbps', '↑ ${up.toStringAsFixed(1)} Mbps',
-          null, dn, Colors.lightBlueAccent),
-    ]);
-  }
-}
-
-class Tile extends StatelessWidget {
-  final String title, big, sub;
-  final double? pct;
-  final List<double>? hist;
-  final Color color;
-  const Tile(this.title, this.big, this.sub, this.pct, this.hist, this.color, {super.key});
-  @override
-  Widget build(BuildContext c) => Card(
-      child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(title, style: Theme.of(c).textTheme.labelLarge),
-            Text(big, style: Theme.of(c).textTheme.headlineMedium),
-            Text(sub, style: Theme.of(c).textTheme.bodySmall),
-            if (pct != null)
-              Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: LinearProgressIndicator(value: pct! / 100, color: color)),
-            if (hist != null)
-              SizedBox(
-                  height: 50,
-                  width: double.infinity,
-                  child: CustomPaint(painter: Spark(hist!, color, pct != null ? 100 : 0))),
-          ])));
-}
-
-class Spark extends CustomPainter {
-  final List<double> d;
-  final Color c;
-  final double max;
-  Spark(this.d, this.c, this.max);
-  @override
-  void paint(Canvas cv, Size s) {
-    if (d.length < 2) return;
-    final mx = max > 0 ? max : math.max(1.0, d.reduce(math.max));
-    final p = Path();
-    for (var i = 0; i < d.length; i++) {
-      final x = s.width * i / (d.length - 1), y = s.height * (1 - d[i] / mx);
-      i == 0 ? p.moveTo(x, y) : p.lineTo(x, y);
+      setState(() {
+        stats = current;
+        error = null;
+      });
+    } on PlatformException catch (exception) {
+      if (!mounted) return;
+      setState(() => error = exception.message ?? 'Could not read device statistics.');
+    } on TypeError {
+      if (!mounted) return;
+      setState(() => error = 'Device statistics returned an unexpected value.');
+    } on MissingPluginException {
+      if (!mounted) return;
+      setState(() => error = 'The device statistics service is unavailable.');
+    } finally {
+      polling = false;
     }
-    cv.drawPath(p, Paint()..color = c..style = PaintingStyle.stroke..strokeWidth = 2);
+  }
+
+  String _gib(num bytes) => bytes.isFinite && bytes >= 0 ? (bytes / 1073741824).toStringAsFixed(1) : '—';
+
+  @override
+  Widget build(BuildContext context) {
+    final m = stats;
+    if (m == null) {
+      return Center(
+        child: error == null
+            ? const CircularProgressIndicator(color: _cyan)
+            : _LoadError(message: error!, onRetry: poll),
+      );
+    }
+
+    final ramTotal = (m['ramTotal'] as num?) ?? 0;
+    final ramFree = (m['ramFree'] as num?) ?? 0;
+    final diskTotal = (m['diskTotal'] as num?) ?? 0;
+    final diskFree = (m['diskFree'] as num?) ?? 0;
+    final cpu = (m['cpuFrequency'] as num?)?.toDouble() ?? -1;
+    final battery = (m['battery'] as num?)?.toDouble() ?? -1;
+    final batteryTemp = (m['batteryTemp'] as num?)?.toDouble();
+    final charging = m['charging'] == true;
+    final ramUsed = ramTotal > 0 ? _percent(ramTotal - ramFree, ramTotal) : null;
+    final diskUsed = diskTotal > 0 ? _percent(diskTotal - diskFree, diskTotal) : null;
+    final batteryValue = battery >= 0 ? battery.clamp(0, 100).toDouble() : null;
+
+    return RefreshIndicator(
+      color: _cyan,
+      onRefresh: poll,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text('Performance', style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800)),
+              ),
+              Text('Updates every second', style: Theme.of(context).textTheme.labelSmall?.copyWith(color: _muted)),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text('Live readings from this device', style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: _muted)),
+          const SizedBox(height: 18),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final columns = constraints.maxWidth >= 600 ? 3 : 2;
+              final cardWidth = (constraints.maxWidth - 12 * (columns - 1)) / columns;
+              return GridView.count(
+                crossAxisCount: columns,
+                crossAxisSpacing: 12,
+                mainAxisSpacing: 12,
+                childAspectRatio: cardWidth / 180,
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                children: [
+                  _MetricCard(
+                    title: 'CPU frequency',
+                    value: cpu < 0 ? 'N/A' : '${cpu.toStringAsFixed(0)}%',
+                    detail: cpu < 0 ? 'Clock data unavailable' : 'Average of max clock · not utilization',
+                    color: _cyan,
+                    history: cpuHistory,
+                    chartMax: 100,
+                    icon: Icons.memory,
+                  ),
+                  _MetricCard(
+                    title: 'Memory',
+                    value: ramUsed == null ? 'N/A' : '${ramUsed.toStringAsFixed(0)}%',
+                    detail: ramTotal <= 0 ? 'Memory data unavailable' : '${_gib(ramFree)} GiB available of ${_gib(ramTotal)} GiB',
+                    color: const Color(0xFFB79CFF),
+                    history: ramHistory,
+                    chartMax: 100,
+                    icon: Icons.layers,
+                    progress: ramUsed == null ? null : ramUsed / 100,
+                  ),
+                  _MetricCard(
+                    title: 'Storage',
+                    value: diskUsed == null ? 'N/A' : '${diskUsed.toStringAsFixed(0)}%',
+                    detail: diskTotal <= 0 ? 'Storage data unavailable' : '${_gib(diskFree)} GiB available of ${_gib(diskTotal)} GiB',
+                    color: const Color(0xFFFFB86B),
+                    history: diskHistory,
+                    chartMax: 100,
+                    icon: Icons.storage,
+                    progress: diskUsed == null ? null : diskUsed / 100,
+                  ),
+                  _MetricCard(
+                    title: 'Battery',
+                    value: batteryValue == null ? 'N/A' : '${batteryValue.toStringAsFixed(0)}%',
+                    detail: '${batteryTemp == null || batteryTemp < 0 ? 'Temperature unavailable' : '${batteryTemp.toStringAsFixed(1)} °C'} · ${charging ? 'Charging' : 'On battery'}',
+                    color: const Color(0xFF71D9A5),
+                    history: batteryHistory,
+                    chartMax: 100,
+                    icon: charging ? Icons.battery_charging_full : Icons.battery_5_bar,
+                    progress: batteryValue == null ? null : batteryValue / 100,
+                  ),
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 12),
+          _NetworkCard(
+            downloadMbps: downloadMbps,
+            uploadMbps: uploadMbps,
+            downloads: downloadHistory,
+            uploads: uploadHistory,
+            available: ((m['rx'] as num?)?.toInt() ?? -1) >= 0 && ((m['tx'] as num?)?.toInt() ?? -1) >= 0,
+          ),
+          if (error != null) ...[
+            const SizedBox(height: 12),
+            Text(error!, style: const TextStyle(color: Color(0xFFFF9A9A))),
+          ],
+          const SizedBox(height: 18),
+          const Text(
+            'Memory and storage percentages are calculated from total minus available space. CPU frequency is not CPU utilization.',
+            style: TextStyle(color: _muted, fontSize: 11, height: 1.45),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MetricCard extends StatelessWidget {
+  const _MetricCard({
+    required this.title,
+    required this.value,
+    required this.detail,
+    required this.color,
+    required this.history,
+    required this.chartMax,
+    required this.icon,
+    this.progress,
+  });
+
+  final String title;
+  final String value;
+  final String detail;
+  final Color color;
+  final List<double> history;
+  final double chartMax;
+  final IconData icon;
+  final double? progress;
+
+  @override
+  Widget build(BuildContext context) => Card(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(icon, size: 17, color: color),
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: _muted, fontSize: 12, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(value, style: const TextStyle(fontSize: 28, height: 1, fontWeight: FontWeight.w800, letterSpacing: -0.8)),
+              ),
+              const SizedBox(height: 7),
+              Text(detail, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: _muted, fontSize: 10, height: 1.3)),
+              if (progress != null) ...[
+                const SizedBox(height: 10),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(5),
+                  child: LinearProgressIndicator(
+                    value: progress!.clamp(0, 1).toDouble(),
+                    minHeight: 5,
+                    backgroundColor: Colors.white.withValues(alpha: 0.08),
+                    color: color,
+                  ),
+                ),
+              ],
+              const Spacer(),
+              SizedBox(
+                height: 46,
+                width: double.infinity,
+                child: CustomPaint(
+                  painter: _SparkPainter(values: history, color: color, maxValue: chartMax),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+}
+
+class _NetworkCard extends StatelessWidget {
+  const _NetworkCard({
+    required this.downloadMbps,
+    required this.uploadMbps,
+    required this.downloads,
+    required this.uploads,
+    required this.available,
+  });
+
+  final double downloadMbps;
+  final double uploadMbps;
+  final List<double> downloads;
+  final List<double> uploads;
+  final bool available;
+
+  @override
+  Widget build(BuildContext context) => Card(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.swap_vert, color: Color(0xFF70B7FF), size: 19),
+                  const SizedBox(width: 8),
+                  const Expanded(child: Text('Network', style: TextStyle(fontWeight: FontWeight.w700))),
+                  Text(
+                    'scale max ${_peakRate.toStringAsFixed(2)} Mbps',
+                    style: TextStyle(color: _muted.withValues(alpha: 0.85), fontSize: 10),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Expanded(child: _NetworkValue(label: 'DOWNLOAD', value: available ? downloadMbps : null, color: const Color(0xFF70B7FF), icon: Icons.south)),
+                  const SizedBox(width: 18),
+                  Expanded(child: _NetworkValue(label: 'UPLOAD', value: available ? uploadMbps : null, color: const Color(0xFFB79CFF), icon: Icons.north)),
+                ],
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                height: 76,
+                width: double.infinity,
+                child: CustomPaint(
+                  painter: _DualSparkPainter(
+                    first: downloads,
+                    second: uploads,
+                    firstColor: const Color(0xFF70B7FF),
+                    secondColor: const Color(0xFFB79CFF),
+                  ),
+                ),
+              ),
+              const Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.circle, size: 7, color: Color(0xFF70B7FF)),
+                  SizedBox(width: 5),
+                  Text('Download', style: TextStyle(color: _muted, fontSize: 10)),
+                  SizedBox(width: 14),
+                  Icon(Icons.circle, size: 7, color: Color(0xFFB79CFF)),
+                  SizedBox(width: 5),
+                  Text('Upload', style: TextStyle(color: _muted, fontSize: 10)),
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+
+  double get _peakRate {
+    final downloadPeak = downloads.isEmpty ? 0.0 : downloads.reduce((a, b) => math.max(a, b).toDouble());
+    final uploadPeak = uploads.isEmpty ? 0.0 : uploads.reduce((a, b) => math.max(a, b).toDouble());
+    return math.max(downloadPeak, uploadPeak).toDouble();
+  }
+}
+
+class _NetworkValue extends StatelessWidget {
+  const _NetworkValue({required this.label, required this.value, required this.color, required this.icon});
+
+  final String label;
+  final double? value;
+  final Color color;
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) => Row(
+        children: [
+          Icon(icon, color: color, size: 16),
+          const SizedBox(width: 7),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label, style: const TextStyle(color: _muted, fontSize: 9, letterSpacing: 1)),
+                Text(
+                  value == null ? 'N/A' : value!.toStringAsFixed(2),
+                  maxLines: 1,
+                  overflow: TextOverflow.clip,
+                  style: TextStyle(color: color, fontSize: 22, fontWeight: FontWeight.w800, letterSpacing: -0.4),
+                ),
+              ],
+            ),
+          ),
+        ],
+      );
+}
+
+class _SparkPainter extends CustomPainter {
+  const _SparkPainter({required this.values, required this.color, required this.maxValue});
+
+  final List<double> values;
+  final Color color;
+  final double maxValue;
+  @override
+  void paint(Canvas canvas, Size size) {
+    _drawGrid(canvas, size);
+    if (values.length < 2) {
+      _drawEmptyLabel(canvas, size, 'Collecting data');
+      return;
+    }
+    final points = _points(values, size, maxValue);
+    final line = Path()..moveTo(points.first.dx, points.first.dy);
+    for (final point in points.skip(1)) {
+      line.lineTo(point.dx, point.dy);
+    }
+    final fill = Path.from(line)
+      ..lineTo(points.last.dx, size.height)
+      ..lineTo(points.first.dx, size.height)
+      ..close();
+    canvas.drawPath(
+      fill,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [color.withValues(alpha: 0.24), color.withValues(alpha: 0)],
+        ).createShader(Offset.zero & size),
+    );
+    canvas.drawPath(
+      line,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round,
+    );
+    final last = points.last;
+    canvas.drawCircle(last, 3, Paint()..color = color);
   }
 
   @override
-  bool shouldRepaint(_) => true;
+  bool shouldRepaint(covariant _SparkPainter oldDelegate) => true;
+}
+
+class _DualSparkPainter extends CustomPainter {
+  const _DualSparkPainter({
+    required this.first,
+    required this.second,
+    required this.firstColor,
+    required this.secondColor,
+  });
+
+  final List<double> first;
+  final List<double> second;
+  final Color firstColor;
+  final Color secondColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    _drawGrid(canvas, size);
+    if (first.length < 2 || second.length < 2) {
+      _drawEmptyLabel(canvas, size, 'Collecting network samples');
+      return;
+    }
+    final firstMaximum = first.reduce((a, b) => math.max(a, b).toDouble());
+    final secondMaximum = second.reduce((a, b) => math.max(a, b).toDouble());
+    final maximum = math.max(0.01, math.max(firstMaximum, secondMaximum)).toDouble();
+    _drawSeries(canvas, size, first, maximum, firstColor);
+    _drawSeries(canvas, size, second, maximum, secondColor);
+  }
+
+  @override
+  bool shouldRepaint(covariant _DualSparkPainter oldDelegate) => true;
+}
+
+List<Offset> _points(List<double> values, Size size, double maxValue) {
+  final safeMax = maxValue > 0 ? maxValue : 1.0;
+  return List.generate(values.length, (index) {
+    final value = values[index].isFinite ? values[index].clamp(0, safeMax).toDouble() : 0.0;
+    return Offset(
+      size.width * index / (values.length - 1),
+      size.height * (1 - value / safeMax),
+    );
+  });
+}
+
+void _drawSeries(Canvas canvas, Size size, List<double> values, double maximum, Color color) {
+  final points = _points(values, size, maximum);
+  final path = Path()..moveTo(points.first.dx, points.first.dy);
+  for (final point in points.skip(1)) {
+    path.lineTo(point.dx, point.dy);
+  }
+  canvas.drawPath(
+    path,
+    Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round,
+  );
+}
+
+void _drawGrid(Canvas canvas, Size size) {
+  final paint = Paint()
+    ..color = Colors.white.withValues(alpha: 0.07)
+    ..strokeWidth = 1;
+  for (var i = 1; i < 4; i++) {
+    final y = size.height * i / 4;
+    canvas.drawLine(Offset(0, y), Offset(size.width, y), paint);
+  }
+}
+
+void _drawEmptyLabel(Canvas canvas, Size size, String label) {
+  final text = TextPainter(
+    text: TextSpan(text: label, style: const TextStyle(color: _muted, fontSize: 10)),
+    textDirection: TextDirection.ltr,
+  )..layout();
+  text.paint(canvas, Offset(0, (size.height - text.height) / 2));
+}
+
+class _LoadError extends StatelessWidget {
+  const _LoadError({required this.message, required this.onRetry});
+
+  final String message;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.all(28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.warning_amber_rounded, color: Color(0xFFFF9A9A), size: 36),
+            const SizedBox(height: 12),
+            Text(message, textAlign: TextAlign.center, style: const TextStyle(color: _muted)),
+            const SizedBox(height: 12),
+            FilledButton.tonal(onPressed: onRetry, child: const Text('Try again')),
+          ],
+        ),
+      );
 }
 
 class Apps extends StatefulWidget {
   const Apps({super.key});
+
   @override
   State<Apps> createState() => _AppsState();
 }
 
 class _AppsState extends State<Apps> {
   List<dynamic> list = [];
+  bool loading = true;
+  String? error;
+
   @override
   void initState() {
     super.initState();
-    ch.invokeListMethod('apps').then((l) {
-      if (mounted) setState(() => list = l ?? []);
-    });
+    _loadApps();
+  }
+
+  Future<void> _loadApps() async {
+    try {
+      final apps = await ch.invokeListMethod<dynamic>('apps');
+      if (mounted) setState(() {
+        list = apps ?? [];
+        loading = false;
+        error = null;
+      });
+    } on PlatformException catch (exception) {
+      if (mounted) setState(() {
+        loading = false;
+        error = exception.message ?? 'Could not load apps.';
+      });
+    }
   }
 
   @override
-  Widget build(BuildContext c) => list.isEmpty
-      ? const Center(child: CircularProgressIndicator())
-      : ListView.builder(
-          itemCount: list.length,
-          itemBuilder: (_, i) {
-            final a = list[i];
-            return ListTile(
-                title: Text(a['name']),
-                subtitle: Text(a['pkg']),
-                trailing: const Icon(Icons.open_in_new),
-                onTap: () => ch.invokeMethod('openSettings', {'pkg': a['pkg']}));
-          });
+  Widget build(BuildContext context) {
+    if (loading) return const Center(child: CircularProgressIndicator(color: _cyan));
+    if (error != null) return _LoadError(message: error!, onRetry: _loadApps);
+    if (list.isEmpty) return const Center(child: Text('No launchable apps found.', style: TextStyle(color: _muted)));
+
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+      itemCount: list.length,
+      separatorBuilder: (_, __) => const Divider(height: 1, color: Color(0xFF253047)),
+      itemBuilder: (_, index) {
+        final app = list[index] as Map<dynamic, dynamic>;
+        final name = app['name']?.toString() ?? 'Unknown app';
+        final package = app['pkg']?.toString() ?? '';
+        return ListTile(
+          leading: const CircleAvatar(backgroundColor: Color(0xFF1B2940), child: Icon(Icons.apps, color: _cyan)),
+          title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+          subtitle: Text(package, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: _muted, fontSize: 12)),
+          trailing: const Icon(Icons.open_in_new, color: _muted, size: 18),
+          onTap: package.isEmpty ? null : () => ch.invokeMethod('openSettings', {'pkg': package}),
+        );
+      },
+    );
+  }
 }

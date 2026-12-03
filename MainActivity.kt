@@ -38,21 +38,22 @@ class MainActivity : FlutterActivity() {
         (getSystemService(ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(mi)
         val sf = StatFs(Environment.getDataDirectory().path)
         val b = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        val lvl = b?.getIntExtra(BatteryManager.EXTRA_LEVEL, 0) ?: 0
-        val scale = b?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+        val lvl = b?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = b?.getIntExtra(BatteryManager.EXTRA_SCALE, 0) ?: 0
+        val batteryPercent = if (lvl >= 0 && scale > 0) (lvl * 100 / scale).coerceIn(0, 100) else -1
         return mapOf(
             "ramTotal" to mi.totalMem, "ramFree" to mi.availMem,
             "diskTotal" to sf.totalBytes, "diskFree" to sf.availableBytes,
-            "battery" to lvl * 100 / scale,
-            "batteryTemp" to (b?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10.0,
+            "battery" to batteryPercent,
+            "batteryTemp" to (b?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1) ?: -1) / 10.0,
             "charging" to ((b?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0),
-            "cpu" to cpuLoad(),
+            "cpuFrequency" to cpuFrequency(),
             "rx" to TrafficStats.getTotalRxBytes(), "tx" to TrafficStats.getTotalTxBytes()
         )
     }
 
-    // Android blocks /proc/stat for apps, so CPU % is estimated from current vs max core clock.
-    private fun cpuLoad(): Int {
+    // Android blocks /proc/stat for apps, so this reports clock frequency, not CPU utilization.
+    private fun cpuFrequency(): Int {
         var sum = 0.0
         var n = 0
         for (i in 0 until Runtime.getRuntime().availableProcessors()) {
@@ -60,8 +61,10 @@ class MainActivity : FlutterActivity() {
                 val d = "/sys/devices/system/cpu/cpu$i/cpufreq/"
                 val cur = File(d + "scaling_cur_freq").readText().trim().toDouble()
                 val max = File(d + "cpuinfo_max_freq").readText().trim().toDouble()
-                sum += cur / max
-                n++
+                if (max > 0) {
+                    sum += (cur / max).coerceIn(0.0, 1.0)
+                    n++
+                }
             } catch (_: Exception) {}
         }
         return if (n == 0) -1 else (sum / n * 100).toInt()
