@@ -153,8 +153,8 @@ class _DashState extends State<Dashboard> {
   int? previousTx;
   Duration? previousSample;
   bool polling = false;
-  double downloadMbps = 0;
-  double uploadMbps = 0;
+  double? downloadBytesPerSecond;
+  double? uploadBytesPerSecond;
 
   final cpuHistory = <double>[];
   final ramHistory = <double>[];
@@ -198,19 +198,17 @@ class _DashState extends State<Dashboard> {
       final rx = (current['rx'] as num?)?.toInt() ?? -1;
       final tx = (current['tx'] as num?)?.toInt() ?? -1;
       final sampleTime = clock.elapsed;
+      double? nextDownloadRate;
+      double? nextUploadRate;
       if (rx >= 0 && tx >= 0 && previousRx != null && previousTx != null && previousSample != null) {
         final seconds = (sampleTime - previousSample!).inMicroseconds / Duration.microsecondsPerSecond;
         if (seconds > 0 && rx >= previousRx! && tx >= previousTx!) {
-          downloadMbps = (rx - previousRx!) * 8 / seconds / 1000000;
-          uploadMbps = (tx - previousTx!) * 8 / seconds / 1000000;
-        } else {
-          downloadMbps = 0;
-          uploadMbps = 0;
+          nextDownloadRate = (rx - previousRx!) / seconds;
+          nextUploadRate = (tx - previousTx!) / seconds;
         }
-      } else {
-        downloadMbps = 0;
-        uploadMbps = 0;
       }
+      downloadBytesPerSecond = nextDownloadRate;
+      uploadBytesPerSecond = nextUploadRate;
       previousRx = rx >= 0 ? rx : null;
       previousTx = tx >= 0 ? tx : null;
       previousSample = rx >= 0 && tx >= 0 ? sampleTime : null;
@@ -225,9 +223,9 @@ class _DashState extends State<Dashboard> {
       if (ramTotal > 0) _append(ramHistory, _percent(ramTotal - ramFree, ramTotal));
       if (diskTotal > 0) _append(diskHistory, _percent(diskTotal - diskFree, diskTotal));
       if (battery >= 0) _append(batteryHistory, battery.clamp(0, 100).toDouble());
-      if (rx >= 0 && tx >= 0) {
-        _append(downloadHistory, downloadMbps);
-        _append(uploadHistory, uploadMbps);
+      if (nextDownloadRate != null && nextUploadRate != null) {
+        _append(downloadHistory, nextDownloadRate);
+        _append(uploadHistory, nextUploadRate);
       }
 
       setState(() {
@@ -348,11 +346,10 @@ class _DashState extends State<Dashboard> {
           ),
           const SizedBox(height: 12),
           _NetworkCard(
-            downloadMbps: downloadMbps,
-            uploadMbps: uploadMbps,
+            downloadBytesPerSecond: downloadBytesPerSecond,
+            uploadBytesPerSecond: uploadBytesPerSecond,
             downloads: downloadHistory,
             uploads: uploadHistory,
-            available: ((m['rx'] as num?)?.toInt() ?? -1) >= 0 && ((m['tx'] as num?)?.toInt() ?? -1) >= 0,
           ),
           if (error != null) ...[
             const SizedBox(height: 12),
@@ -448,18 +445,16 @@ class _MetricCard extends StatelessWidget {
 
 class _NetworkCard extends StatelessWidget {
   const _NetworkCard({
-    required this.downloadMbps,
-    required this.uploadMbps,
+    required this.downloadBytesPerSecond,
+    required this.uploadBytesPerSecond,
     required this.downloads,
     required this.uploads,
-    required this.available,
   });
 
-  final double downloadMbps;
-  final double uploadMbps;
+  final double? downloadBytesPerSecond;
+  final double? uploadBytesPerSecond;
   final List<double> downloads;
   final List<double> uploads;
-  final bool available;
 
   @override
   Widget build(BuildContext context) => Card(
@@ -475,7 +470,7 @@ class _NetworkCard extends StatelessWidget {
                   const SizedBox(width: 8),
                   const Expanded(child: Text('Network', style: TextStyle(fontWeight: FontWeight.w700))),
                   Text(
-                    'scale max ${_peakRate.toStringAsFixed(2)} Mbps',
+                    'peak ${_formatNetworkRate(_peakRate)}',
                     style: TextStyle(color: _muted.withValues(alpha: 0.85), fontSize: 10),
                   ),
                 ],
@@ -483,9 +478,9 @@ class _NetworkCard extends StatelessWidget {
               const SizedBox(height: 14),
               Row(
                 children: [
-                  Expanded(child: _NetworkValue(label: 'DOWNLOAD', value: available ? downloadMbps : null, color: const Color(0xFF70B7FF), icon: Icons.south)),
+                  Expanded(child: _NetworkValue(label: 'DOWNLOAD', value: downloadBytesPerSecond, color: const Color(0xFF70B7FF), icon: Icons.south)),
                   const SizedBox(width: 18),
-                  Expanded(child: _NetworkValue(label: 'UPLOAD', value: available ? uploadMbps : null, color: const Color(0xFFB79CFF), icon: Icons.north)),
+                  Expanded(child: _NetworkValue(label: 'UPLOAD', value: uploadBytesPerSecond, color: const Color(0xFFB79CFF), icon: Icons.north)),
                 ],
               ),
               const SizedBox(height: 8),
@@ -543,17 +538,29 @@ class _NetworkValue extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(label, style: const TextStyle(color: _muted, fontSize: 9, letterSpacing: 1)),
-                Text(
-                  value == null ? 'N/A' : value!.toStringAsFixed(2),
-                  maxLines: 1,
-                  overflow: TextOverflow.clip,
-                  style: TextStyle(color: color, fontSize: 22, fontWeight: FontWeight.w800, letterSpacing: -0.4),
+                SizedBox(
+                  width: double.infinity,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      value == null ? 'N/A' : _formatNetworkRate(value!),
+                      style: TextStyle(color: color, fontSize: 20, fontWeight: FontWeight.w800, letterSpacing: -0.4),
+                    ),
+                  ),
                 ),
               ],
             ),
           ),
         ],
       );
+}
+
+String _formatNetworkRate(double bytesPerSecond) {
+  if (!bytesPerSecond.isFinite || bytesPerSecond < 0) return 'N/A';
+  if (bytesPerSecond >= 1000000) return '${(bytesPerSecond / 1000000).toStringAsFixed(2)} MB/s';
+  if (bytesPerSecond >= 1000) return '${(bytesPerSecond / 1000).toStringAsFixed(2)} KB/s';
+  return '${bytesPerSecond.toStringAsFixed(0)} B/s';
 }
 
 class _SparkPainter extends CustomPainter {
