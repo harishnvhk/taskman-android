@@ -8,11 +8,13 @@ import android.net.Uri
 import android.os.BatteryManager
 import android.os.Environment
 import android.os.StatFs
+import android.os.SystemClock
 import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.io.IOException
 
 class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(e: FlutterEngine) {
@@ -38,18 +40,44 @@ class MainActivity : FlutterActivity() {
         (getSystemService(ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(mi)
         val sf = StatFs(Environment.getDataDirectory().path)
         val b = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val (swapTotal, swapFree) = swapMemory()
+        val rx = TrafficStats.getTotalRxBytes()
+        val tx = TrafficStats.getTotalTxBytes()
+        val networkSampleTime = SystemClock.elapsedRealtimeNanos()
         val lvl = b?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
         val scale = b?.getIntExtra(BatteryManager.EXTRA_SCALE, 0) ?: 0
         val batteryPercent = if (lvl >= 0 && scale > 0) (lvl * 100 / scale).coerceIn(0, 100) else -1
         return mapOf(
             "ramTotal" to mi.totalMem, "ramFree" to mi.availMem,
+            "swapTotal" to swapTotal, "swapFree" to swapFree,
             "diskTotal" to sf.totalBytes, "diskFree" to sf.availableBytes,
             "battery" to batteryPercent,
             "batteryTemp" to (b?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1) ?: -1) / 10.0,
             "charging" to ((b?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0),
             "cpuFrequency" to cpuFrequency(),
-            "rx" to TrafficStats.getTotalRxBytes(), "tx" to TrafficStats.getTotalTxBytes()
+            "rx" to rx, "tx" to tx, "networkSampleTime" to networkSampleTime
         )
+    }
+
+    private fun swapMemory(): Pair<Long, Long> {
+        return try {
+            val lines = File("/proc/meminfo").readLines()
+            fun valueBytes(name: String): Long? = lines
+                .firstOrNull { it.startsWith("$name:") }
+                ?.substringAfter(':')
+                ?.trim()
+                ?.substringBefore(' ')
+                ?.toLongOrNull()
+                ?.times(1024)
+
+            val total = valueBytes("SwapTotal")
+            val free = valueBytes("SwapFree")
+            if (total == null || free == null || free > total) -1L to -1L else total to free
+        } catch (_: IOException) {
+            -1L to -1L
+        } catch (_: SecurityException) {
+            -1L to -1L
+        }
     }
 
     // Android blocks /proc/stat for apps, so this reports clock frequency, not CPU utilization.

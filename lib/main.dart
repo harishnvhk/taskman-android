@@ -151,7 +151,7 @@ class _DashState extends State<Dashboard> {
   Timer? timer;
   int? previousRx;
   int? previousTx;
-  Duration? previousSample;
+  int? previousSampleTime;
   bool polling = false;
   double? downloadBytesPerSecond;
   double? uploadBytesPerSecond;
@@ -162,12 +162,10 @@ class _DashState extends State<Dashboard> {
   final batteryHistory = <double>[];
   final downloadHistory = <double>[];
   final uploadHistory = <double>[];
-  final clock = Stopwatch();
 
   @override
   void initState() {
     super.initState();
-    clock.start();
     poll();
     timer = Timer.periodic(const Duration(seconds: 1), (_) => poll());
   }
@@ -197,11 +195,11 @@ class _DashState extends State<Dashboard> {
 
       final rx = (current['rx'] as num?)?.toInt() ?? -1;
       final tx = (current['tx'] as num?)?.toInt() ?? -1;
-      final sampleTime = clock.elapsed;
+      final sampleTime = (current['networkSampleTime'] as num?)?.toInt() ?? -1;
       double? nextDownloadRate;
       double? nextUploadRate;
-      if (rx >= 0 && tx >= 0 && previousRx != null && previousTx != null && previousSample != null) {
-        final seconds = (sampleTime - previousSample!).inMicroseconds / Duration.microsecondsPerSecond;
+      if (rx >= 0 && tx >= 0 && sampleTime >= 0 && previousRx != null && previousTx != null && previousSampleTime != null) {
+        final seconds = (sampleTime - previousSampleTime!) / 1000000000;
         if (seconds > 0 && rx >= previousRx! && tx >= previousTx!) {
           nextDownloadRate = (rx - previousRx!) / seconds;
           nextUploadRate = (tx - previousTx!) / seconds;
@@ -211,16 +209,21 @@ class _DashState extends State<Dashboard> {
       uploadBytesPerSecond = nextUploadRate;
       previousRx = rx >= 0 ? rx : null;
       previousTx = tx >= 0 ? tx : null;
-      previousSample = rx >= 0 && tx >= 0 ? sampleTime : null;
+      previousSampleTime = rx >= 0 && tx >= 0 && sampleTime >= 0 ? sampleTime : null;
 
       final cpu = (current['cpuFrequency'] as num?)?.toDouble() ?? -1;
       final ramTotal = (current['ramTotal'] as num?)?.toDouble() ?? 0;
       final ramFree = (current['ramFree'] as num?)?.toDouble() ?? 0;
+      final swapTotal = (current['swapTotal'] as num?)?.toDouble() ?? -1;
+      final swapFree = (current['swapFree'] as num?)?.toDouble() ?? -1;
       final diskTotal = (current['diskTotal'] as num?)?.toDouble() ?? 0;
       final diskFree = (current['diskFree'] as num?)?.toDouble() ?? 0;
       final battery = (current['battery'] as num?)?.toDouble() ?? -1;
       if (cpu >= 0) _append(cpuHistory, cpu.clamp(0, 100).toDouble());
-      if (ramTotal > 0) _append(ramHistory, _percent(ramTotal - ramFree, ramTotal));
+      final hasSwapData = swapTotal >= 0 && swapFree >= 0 && swapFree <= swapTotal;
+      final memoryTotal = ramTotal + (hasSwapData ? swapTotal : 0);
+      final memoryAvailable = ramFree + (hasSwapData ? swapFree : 0);
+      if (memoryTotal > 0) _append(ramHistory, _percent(memoryTotal - memoryAvailable, memoryTotal));
       if (diskTotal > 0) _append(diskHistory, _percent(diskTotal - diskFree, diskTotal));
       if (battery >= 0) _append(batteryHistory, battery.clamp(0, 100).toDouble());
       if (nextDownloadRate != null && nextUploadRate != null) {
@@ -261,13 +264,22 @@ class _DashState extends State<Dashboard> {
 
     final ramTotal = (m['ramTotal'] as num?) ?? 0;
     final ramFree = (m['ramFree'] as num?) ?? 0;
+    final swapTotal = (m['swapTotal'] as num?) ?? -1;
+    final swapFree = (m['swapFree'] as num?) ?? -1;
     final diskTotal = (m['diskTotal'] as num?) ?? 0;
     final diskFree = (m['diskFree'] as num?) ?? 0;
     final cpu = (m['cpuFrequency'] as num?)?.toDouble() ?? -1;
     final battery = (m['battery'] as num?)?.toDouble() ?? -1;
     final batteryTemp = (m['batteryTemp'] as num?)?.toDouble();
     final charging = m['charging'] == true;
-    final ramUsed = ramTotal > 0 ? _percent(ramTotal - ramFree, ramTotal) : null;
+    final hasSwapData = swapTotal >= 0 && swapFree >= 0 && swapFree <= swapTotal;
+    final memoryTotal = ramTotal + (hasSwapData ? swapTotal : 0);
+    final memoryAvailable = ramFree + (hasSwapData ? swapFree : 0);
+    final ramUsed = memoryTotal > 0 ? _percent(memoryTotal - memoryAvailable, memoryTotal) : null;
+    final ramDetail = ramTotal <= 0
+        ? 'Memory data unavailable'
+        : 'Physical ${_gib((ramTotal - ramFree).clamp(0, ramTotal))}/${_gib(ramTotal)} GiB used\n'
+            '${!hasSwapData ? 'Extended: unavailable' : swapTotal == 0 ? 'Extended: no swap detected' : 'Extended ${_gib((swapTotal - swapFree).clamp(0, swapTotal))}/${_gib(swapTotal)} GiB used'}';
     final diskUsed = diskTotal > 0 ? _percent(diskTotal - diskFree, diskTotal) : null;
     final batteryValue = battery >= 0 ? battery.clamp(0, 100).toDouble() : null;
 
@@ -313,7 +325,7 @@ class _DashState extends State<Dashboard> {
                   _MetricCard(
                     title: 'Memory',
                     value: ramUsed == null ? 'N/A' : '${ramUsed.toStringAsFixed(0)}%',
-                    detail: ramTotal <= 0 ? 'Memory data unavailable' : '${_gib(ramFree)} GiB available of ${_gib(ramTotal)} GiB',
+                    detail: ramDetail,
                     color: const Color(0xFFB79CFF),
                     history: ramHistory,
                     chartMax: 100,
@@ -558,9 +570,11 @@ class _NetworkValue extends StatelessWidget {
 
 String _formatNetworkRate(double bytesPerSecond) {
   if (!bytesPerSecond.isFinite || bytesPerSecond < 0) return 'N/A';
-  if (bytesPerSecond >= 1000000) return '${(bytesPerSecond / 1000000).toStringAsFixed(2)} MB/s';
-  if (bytesPerSecond >= 1000) return '${(bytesPerSecond / 1000).toStringAsFixed(2)} KB/s';
-  return '${bytesPerSecond.toStringAsFixed(0)} B/s';
+  final bitsPerSecond = bytesPerSecond * 8;
+  if (bitsPerSecond >= 1000000000) return '${(bitsPerSecond / 1000000000).toStringAsFixed(2)} Gbps';
+  if (bitsPerSecond >= 1000000) return '${(bitsPerSecond / 1000000).toStringAsFixed(2)} Mbps';
+  if (bitsPerSecond >= 1000) return '${(bitsPerSecond / 1000).toStringAsFixed(2)} Kbps';
+  return '${bitsPerSecond.toStringAsFixed(0)} bps';
 }
 
 class _SparkPainter extends CustomPainter {
