@@ -4,7 +4,21 @@
 2. Run `setup.ps1` in PowerShell. It creates the project, copies the code, adds the permission and builds the APK.
 3. Install `app-release.apk` on your phone (enable "install unknown apps").
 
-Manual alternative: `flutter create --org com.taskman --project-name taskman app`, copy `lib/main.dart` over `app/lib/main.dart`, copy `MainActivity.kt` to `app/android/app/src/main/kotlin/com/taskman/taskman/`, and add `<uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"/>` before `<application` in AndroidManifest.xml.
+Manual alternative: `flutter create --org com.taskman --project-name taskman app`, copy `lib/main.dart` over `app/lib/main.dart`, copy `MainActivity.kt` to `app/android/app/src/main/kotlin/com/taskman/taskman/`, and add `<uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"/>` and `<uses-permission android:name="android.permission.INTERNET"/>` before `<application` in AndroidManifest.xml.
+
+## Clipboard sharing with a Windows PC
+
+1. Turn on the phone's mobile hotspot and connect the laptop to it.
+2. In Taskman, open **My PC** and tap **Start**. Keep this screen visible while syncing.
+3. On the laptop, open PowerShell in this project folder and run:
+
+   ```powershell
+   powershell.exe -STA -ExecutionPolicy Bypass -File .\taskman-clipboard.ps1
+   ```
+
+4. Enter one of the phone IP addresses and the pairing code shown in Taskman.
+
+The companion uses the local network only; it does not use a cloud relay. It syncs text only, up to 128 KB. Android clipboard access is limited to when Taskman is visible, and the laptop companion must remain running. Clipboard traffic is not encrypted, so use this only on a trusted hotspot or LAN. Stop sharing in Taskman or press Ctrl+C in PowerShell to end the connection.
 
 ## Reading the dashboard
 
