@@ -127,14 +127,16 @@ class _HomeState extends State<Home> {
             ],
           ),
         ),
-        bottomNavigationBar: NavigationBar(
-          selectedIndex: tab,
-          onDestinationSelected: (index) => setState(() => tab = index),
-          destinations: const [
-            NavigationDestination(icon: Icon(Icons.speed), label: 'Overview'),
-            NavigationDestination(icon: Icon(Icons.apps), label: 'Apps'),
-          ],
-        ),
+        bottomNavigationBar: pc
+            ? null
+            : NavigationBar(
+                selectedIndex: tab,
+                onDestinationSelected: (index) => setState(() => tab = index),
+                destinations: const [
+                  NavigationDestination(icon: Icon(Icons.speed), label: 'Overview'),
+                  NavigationDestination(icon: Icon(Icons.apps), label: 'Apps'),
+                ],
+              ),
       );
 }
 
@@ -735,11 +737,19 @@ class _AppsState extends State<Apps> {
   List<dynamic> list = [];
   bool loading = true;
   String? error;
+  final TextEditingController _searchController = TextEditingController();
+  String _query = '';
 
   @override
   void initState() {
     super.initState();
     _loadApps();
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
   }
 
   Future<void> _loadApps() async {
@@ -764,22 +774,70 @@ class _AppsState extends State<Apps> {
     if (error != null) return _LoadError(message: error!, onRetry: _loadApps);
     if (list.isEmpty) return const Center(child: Text('No launchable apps found.', style: TextStyle(color: _muted)));
 
-    return ListView.separated(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
-      itemCount: list.length,
-      separatorBuilder: (_, __) => const Divider(height: 1, color: Color(0xFF253047)),
-      itemBuilder: (_, index) {
-        final app = list[index] as Map<dynamic, dynamic>;
-        final name = app['name']?.toString() ?? 'Unknown app';
-        final package = app['pkg']?.toString() ?? '';
-        return ListTile(
-          leading: const CircleAvatar(backgroundColor: Color(0xFF1B2940), child: Icon(Icons.apps, color: _cyan)),
-          title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
-          subtitle: Text(package, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: _muted, fontSize: 12)),
-          trailing: const Icon(Icons.open_in_new, color: _muted, size: 18),
-          onTap: package.isEmpty ? null : () => ch.invokeMethod('openSettings', {'pkg': package}),
-        );
-      },
+    final query = _query.trim().toLowerCase();
+    final filtered = query.isEmpty
+        ? list
+        : list.where((item) {
+            final app = item as Map<dynamic, dynamic>;
+            final name = app['name']?.toString().toLowerCase() ?? '';
+            final package = app['pkg']?.toString().toLowerCase() ?? '';
+            return name.contains(query) || package.contains(query);
+          }).toList();
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+          child: TextField(
+            controller: _searchController,
+            onChanged: (value) => setState(() => _query = value),
+            textInputAction: TextInputAction.search,
+            decoration: InputDecoration(
+              hintText: 'Search apps',
+              hintStyle: const TextStyle(color: _muted),
+              prefixIcon: const Icon(Icons.search, color: _muted),
+              suffixIcon: _query.isEmpty
+                  ? null
+                  : IconButton(
+                      tooltip: 'Clear search',
+                      onPressed: () {
+                        _searchController.clear();
+                        setState(() => _query = '');
+                      },
+                      icon: const Icon(Icons.close, color: _muted),
+                    ),
+              filled: true,
+              fillColor: _surface,
+              isDense: true,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: BorderSide.none,
+              ),
+            ),
+          ),
+        ),
+        Expanded(
+          child: filtered.isEmpty
+              ? const Center(child: Text('No apps match your search.', style: TextStyle(color: _muted)))
+              : ListView.separated(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+                  itemCount: filtered.length,
+                  separatorBuilder: (_, __) => const Divider(height: 1, color: Color(0xFF253047)),
+                  itemBuilder: (_, index) {
+                    final app = filtered[index] as Map<dynamic, dynamic>;
+                    final name = app['name']?.toString() ?? 'Unknown app';
+                    final package = app['pkg']?.toString() ?? '';
+                    return ListTile(
+                      leading: const CircleAvatar(backgroundColor: Color(0xFF1B2940), child: Icon(Icons.apps, color: _cyan)),
+                      title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      subtitle: Text(package, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: _muted, fontSize: 12)),
+                      trailing: const Icon(Icons.open_in_new, color: _muted, size: 18),
+                      onTap: package.isEmpty ? null : () => ch.invokeMethod('openSettings', {'pkg': package}),
+                    );
+                  },
+                ),
+        ),
+      ],
     );
   }
 }
