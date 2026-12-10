@@ -11,10 +11,10 @@ jobs:
         with: { channel: stable }
       - run: |
           flutter create --org com.taskman --project-name taskman app
-          cp lib/main.dart app/lib/main.dart
+          cp -r lib/. app/lib/
           mkdir -p app/android/app/src/main/kotlin/com/taskman/taskman
           cp MainActivity.kt app/android/app/src/main/kotlin/com/taskman/taskman/
-          sed -i 's|<application|<uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"/><application|' app/android/app/src/main/AndroidManifest.xml
+          sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/><uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"/><application|' app/android/app/src/main/AndroidManifest.xml
           cd app && flutter build apk --release
       - uses: actions/upload-artifact@v4
         with: { name: taskman-apk, path: app/build/app/outputs/flutter-apk/app-release.apk }
