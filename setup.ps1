@@ -4,8 +4,12 @@ Copy-Item lib\main.dart app\lib\main.dart -Force
 $k = "app\android\app\src\main\kotlin\com\taskman\taskman"
 New-Item -ItemType Directory -Force $k | Out-Null
 Copy-Item MainActivity.kt "$k\MainActivity.kt" -Force
+Copy-Item TaskmanForegroundService.kt "$k\TaskmanForegroundService.kt" -Force
 $m = "app\android\app\src\main\AndroidManifest.xml"
-(Get-Content $m -Raw) -replace '<application', '<uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"/><uses-permission android:name="android.permission.INTERNET"/><application' | Set-Content $m
+$manifestText = Get-Content $m -Raw
+$manifestText = $manifestText -replace '<application', '<uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"/><uses-permission android:name="android.permission.INTERNET"/><uses-permission android:name="android.permission.FOREGROUND_SERVICE"/><uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/><uses-permission android:name="android.permission.POST_NOTIFICATIONS"/><application'
+$manifestText = $manifestText -replace '</application>', '<service android:name=".TaskmanForegroundService" android:exported="false" android:foregroundServiceType="specialUse"><property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="keeps the authenticated PC clipboard link active while the app runs in the background"/></service></application>'
+Set-Content $m $manifestText
 Set-Location app
 flutter build apk --release
 Write-Host "APK: app\build\app\outputs\flutter-apk\app-release.apk"

@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 const ch = MethodChannel('taskman/stats');
+const _sharingChannel = MethodChannel('taskman/sharing');
 const _clipboardPort = 47821;
 const _maxClipboardBytes = 128 * 1024;
 const _background = Color(0xFF0A1020);
@@ -193,6 +194,19 @@ class _MyPcState extends State<MyPc> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _sharingChannel.setMethodCallHandler((call) async {
+      if (call.method == 'stopSharing') {
+        await _stopSharing();
+      } else if (call.method == 'phoneClipboardChanged') {
+        final text = call.arguments as String?;
+        if (text != null && text != _lastClipboard) {
+          _lastClipboard = text;
+          if (utf8.encode(text).length <= _maxClipboardBytes) {
+            _server.sendClipboard(text);
+          }
+        }
+      }
+    });
   }
 
   @override
@@ -262,6 +276,7 @@ class _MyPcState extends State<MyPc> with WidgetsBindingObserver {
         _sharing = true;
         _starting = false;
       });
+      await _sharingChannel.invokeMethod('startSharing');
       _clipboardTimer = Timer.periodic(
         const Duration(milliseconds: 500),
         (_) => _pollClipboard(),
@@ -291,6 +306,7 @@ class _MyPcState extends State<MyPc> with WidgetsBindingObserver {
     _clipboardTimer?.cancel();
     _clipboardTimer = null;
     await _server.stop();
+    await _sharingChannel.invokeMethod('stopSharing');
     if (!mounted) return;
     setState(() {
       _sharing = false;
@@ -302,11 +318,7 @@ class _MyPcState extends State<MyPc> with WidgetsBindingObserver {
   }
 
   Future<void> _pollClipboard() async {
-    if (!_sharing ||
-        !_syncEnabled ||
-        !_connected ||
-        _readingClipboard ||
-        _lifecycle != AppLifecycleState.resumed)
+    if (!_sharing || !_syncEnabled || !_connected || _readingClipboard)
       return;
     _readingClipboard = true;
     try {
@@ -334,7 +346,7 @@ class _MyPcState extends State<MyPc> with WidgetsBindingObserver {
   }
 
   Future<void> _receiveClipboard(String text) async {
-    if (!_syncEnabled || !_sharing || _lifecycle != AppLifecycleState.resumed)
+    if (!_syncEnabled || !_sharing)
       return;
     if (utf8.encode(text).length > _maxClipboardBytes) {
       if (mounted)
@@ -451,7 +463,7 @@ class _MyPcState extends State<MyPc> with WidgetsBindingObserver {
                     contentPadding: EdgeInsets.zero,
                     title: const Text('Sync text clipboard'),
                     subtitle: const Text(
-                      'Shares text while Taskman is open and visible.',
+                      'Shares text while Taskman is running or in the background.',
                     ),
                     value: _syncEnabled,
                     activeThumbColor: _cyan,
@@ -524,7 +536,7 @@ class _MyPcState extends State<MyPc> with WidgetsBindingObserver {
         ],
         const SizedBox(height: 12),
         const Text(
-          'Text only, up to 128 KB. Clipboard access is active only while this screen is visible. Pair only on a trusted hotspot; LAN traffic is not encrypted.',
+          'Text only, up to 128 KB. Sharing remains active while Taskman is running in the background and stops when the app is closed or Stop is selected. Pair only on a trusted hotspot; LAN traffic is not encrypted.',
           style: TextStyle(color: _muted, fontSize: 11, height: 1.5),
         ),
       ],

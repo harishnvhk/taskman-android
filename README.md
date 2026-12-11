@@ -9,7 +9,7 @@ Manual alternative: `flutter create --org com.taskman --project-name taskman app
 ## Clipboard sharing with a Windows PC
 
 1. Turn on the phone's mobile hotspot and connect the laptop to it.
-2. In Taskman, open **My PC** and tap **Start**. Keep this screen visible while syncing.
+2. In Taskman, open **My PC** and tap **Start**. Sharing continues while the app is running in the background (a persistent notification confirms it). It stops when you tap **Stop**, close the app task from Recents, or force-stop the app.
 3. On the laptop, open PowerShell in this project folder and run:
 
    ```powershell
@@ -18,7 +18,7 @@ Manual alternative: `flutter create --org com.taskman --project-name taskman app
 
 4. Enter one of the phone IP addresses and the pairing code shown in Taskman.
 
-The companion uses the local network only; it does not use a cloud relay. It syncs text only, up to 128 KB. Android clipboard access is limited to when Taskman is visible, and the laptop companion must remain running. Clipboard traffic is not encrypted, so use this only on a trusted hotspot or LAN. Stop sharing in Taskman or press Ctrl+C in PowerShell to end the connection.
+The companion uses the local network only; it does not use a cloud relay. It syncs text only, up to 128 KB. Taskman uses a foreground notification while sharing so clipboard access remains active in the background. Closing the app task or tapping Stop disconnects the PC. The laptop companion must remain running. Clipboard traffic is not encrypted, so use this only on a trusted hotspot or LAN.
 
 ## Reading the dashboard
 

@@ -1,11 +1,15 @@
 package com.taskman.taskman
 
+import android.Manifest
 import android.app.ActivityManager
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.net.TrafficStats
 import android.net.Uri
 import android.os.BatteryManager
+import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import android.os.SystemClock
@@ -17,8 +21,41 @@ import java.io.File
 import java.io.IOException
 
 class MainActivity : FlutterActivity() {
+    private var sharingChannel: MethodChannel? = null
+    private var clipboardManager: ClipboardManager? = null
+
+    private val clipboardListener = ClipboardManager.OnPrimaryClipChangedListener {
+        val text = clipboardManager?.primaryClip
+            ?.takeIf { it.itemCount > 0 }
+            ?.getItemAt(0)
+            ?.text
+            ?.toString()
+        sharingChannel?.invokeMethod("phoneClipboardChanged", text)
+    }
+
     override fun configureFlutterEngine(e: FlutterEngine) {
         super.configureFlutterEngine(e)
+        sharingChannel = MethodChannel(e.dartExecutor.binaryMessenger, "taskman/sharing")
+        sharingChannel?.setMethodCallHandler { call, res ->
+            when (call.method) {
+                "startSharing" -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                    ) {
+                        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 47821)
+                    }
+                    TaskmanForegroundService.start(this)
+                    registerClipboardListener()
+                    res.success(null)
+                }
+                "stopSharing" -> {
+                    unregisterClipboardListener()
+                    TaskmanForegroundService.stop(this)
+                    res.success(null)
+                }
+                else -> res.notImplemented()
+            }
+        }
         MethodChannel(e.dartExecutor.binaryMessenger, "taskman/stats").setMethodCallHandler { call, res ->
             when (call.method) {
                 "stats" -> res.success(stats())
@@ -33,6 +70,30 @@ class MainActivity : FlutterActivity() {
                 else -> res.notImplemented()
             }
         }
+    }
+
+    private fun registerClipboardListener() {
+        clipboardManager = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboardManager?.addPrimaryClipChangedListener(clipboardListener)
+    }
+
+    private fun unregisterClipboardListener() {
+        clipboardManager?.removePrimaryClipChangedListener(clipboardListener)
+        clipboardManager = null
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        sharingChannel?.invokeMethod("stopSharing", null)
+        unregisterClipboardListener()
+        TaskmanForegroundService.stop(this)
+        super.onTaskRemoved(rootIntent)
+    }
+
+    override fun onDestroy() {
+        sharingChannel?.invokeMethod("stopSharing", null)
+        unregisterClipboardListener()
+        TaskmanForegroundService.stop(this)
+        super.onDestroy()
     }
 
     private fun stats(): Map<String, Any> {
