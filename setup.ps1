@@ -7,8 +7,22 @@ Copy-Item MainActivity.kt "$k\MainActivity.kt" -Force
 Copy-Item TaskmanForegroundService.kt "$k\TaskmanForegroundService.kt" -Force
 $m = "app\android\app\src\main\AndroidManifest.xml"
 $manifestText = Get-Content $m -Raw
-$manifestText = $manifestText -replace '<application', '<uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"/><uses-permission android:name="android.permission.INTERNET"/><uses-permission android:name="android.permission.FOREGROUND_SERVICE"/><uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/><uses-permission android:name="android.permission.POST_NOTIFICATIONS"/><application'
-$manifestText = $manifestText -replace '</application>', '<service android:name=".TaskmanForegroundService" android:exported="false" android:foregroundServiceType="specialUse"><property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="keeps the authenticated PC clipboard link active while the app runs in the background"/></service></application>'
+$permissions = @(
+    'android.permission.QUERY_ALL_PACKAGES',
+    'android.permission.INTERNET',
+    'android.permission.FOREGROUND_SERVICE',
+    'android.permission.FOREGROUND_SERVICE_SPECIAL_USE',
+    'android.permission.POST_NOTIFICATIONS'
+)
+foreach ($permission in $permissions) {
+    if ($manifestText -notmatch [regex]::Escape("android:name=`"android.permission.$permission`"")) {
+        $manifestText = $manifestText -replace '<application', "<uses-permission android:name=`"android.permission.$permission`"/><application"
+    }
+}
+$serviceDeclaration = '<service android:name=".TaskmanForegroundService" android:exported="false" android:foregroundServiceType="specialUse"><property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="keeps the authenticated PC clipboard link active while the app runs in the background"/></service>'
+if ($manifestText -notmatch [regex]::Escape('android:name=".TaskmanForegroundService"')) {
+    $manifestText = $manifestText -replace '</application>', "$serviceDeclaration</application>"
+}
 Set-Content $m $manifestText
 Set-Location app
 flutter build apk --release

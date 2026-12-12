@@ -82,13 +82,6 @@ class MainActivity : FlutterActivity() {
         clipboardManager = null
     }
 
-    override fun onTaskRemoved(rootIntent: Intent?) {
-        sharingChannel?.invokeMethod("stopSharing", null)
-        unregisterClipboardListener()
-        TaskmanForegroundService.stop(this)
-        super.onTaskRemoved(rootIntent)
-    }
-
     override fun onDestroy() {
         sharingChannel?.invokeMethod("stopSharing", null)
         unregisterClipboardListener()
